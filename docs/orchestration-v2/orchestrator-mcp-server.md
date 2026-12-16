@@ -358,6 +358,11 @@ given, else the calling thread's project. Callers can filter by title, run
 status, and whether app-owned sub-agent threads are included. Results are
 bounded and offset-paginated. Deleted threads are never listed.
 
+Set `compact: true` to scan large projects. The response keeps `total` and
+`nextCursor` and limits each entry in `threads` to `threadId`, `parentThreadId`,
+`status`, `updatedAt`, and `title`. To find top-level threads, keep entries with
+`parentThreadId: null` and pass each non-null `nextCursor` as the next `cursor`.
+
 ### `t3_thread_read`
 
 Reads the durable state, recent runs, and visible timeline of any thread in
@@ -368,7 +373,7 @@ reasoning, checkpoint, handoff, and runtime-request items. Large item text is
 bounded and reports whether it was truncated. `afterPosition` and
 `nextPosition` support incremental reads.
 
-Thread and message results include required `createdBy` and `creationSource`
+Full thread and message results include required `createdBy` and `creationSource`
 provenance. MCP-created threads and user-role messages use `createdBy: "agent"`
 and `creationSource: "mcp"`; provider output uses `creationSource: "provider"`.
 Actor and ingress are separate so agent-authored user-role messages remain

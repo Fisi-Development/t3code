@@ -1,6 +1,7 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
-import { OrchestratorToolkit } from "./tools.ts";
+import { compactThreadFields, OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
+import * as Struct from "effect/Struct";
 
 import { readCaller } from "../../threadAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -105,7 +106,14 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-      return yield* service.listThreads(scope, input);
+      const { compact, ...query } = input;
+      const page = yield* service.listThreads(scope, query);
+      if (!compact) return page;
+      return {
+        threads: page.threads.map((thread) => Struct.pick(thread, compactThreadFields)),
+        total: page.total,
+        nextCursor: page.nextCursor,
+      };
     }),
   ),
   t3_thread_read: McpToolAccess.reads((input) =>
