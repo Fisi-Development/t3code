@@ -78,6 +78,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { CompactThreadListResult } from "./toolkits/orchestrator/tools.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { delegatedTaskRun, hasPendingChildRuns } from "./OrchestratorMcpService.ts";
@@ -115,6 +116,7 @@ const decodeTaskCancelResult = Schema.decodeUnknownEffect(OrchestratorMcpTaskCan
 const decodeThreadInterruptResult = Schema.decodeUnknownEffect(
   OrchestratorMcpThreadInterruptResult,
 );
+const decodeCompactThreadListResult = Schema.decodeUnknownEffect(CompactThreadListResult);
 const decodeThreadListResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadListResult);
 const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
 const decodeThreadSendResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadSendResult);
@@ -2838,6 +2840,47 @@ describe("orchestrator MCP toolkit", () => {
             expect(
               listed.threads.some((thread) => thread.relationshipToParent === "subagent"),
             ).toBe(false);
+
+            const allThreads = yield* decodeThreadListResult(
+              (yield* invoke("t3_thread_list", { limit: 100 })).structuredContent,
+            ).pipe(Effect.orDie);
+            const limit = Math.ceil(allThreads.total / 2);
+            const roots = (threads: typeof CompactThreadListResult.Type.threads) =>
+              threads
+                .filter((thread) => thread.parentThreadId === null)
+                .map((thread) => thread.threadId);
+            const expectedRoots = roots(allThreads.threads);
+            expect(expectedRoots).toContain(parentThreadId);
+            expect(expectedRoots.length).toBeLessThan(allThreads.total);
+            const compactRoots: ThreadId[] = [];
+            let cursor = 0;
+            for (const page of [1, 2]) {
+              const full = (yield* invoke("t3_thread_list", { limit, cursor })).structuredContent;
+              const verbose = yield* decodeThreadListResult(full).pipe(Effect.orDie);
+              const raw = (yield* invoke("t3_thread_list", { limit, cursor, compact: true }))
+                .structuredContent;
+              const compact = yield* decodeCompactThreadListResult(raw).pipe(Effect.orDie);
+              expect(raw).toStrictEqual({
+                total: allThreads.total,
+                nextCursor: verbose.nextCursor,
+                threads: verbose.threads.map(
+                  ({ threadId, parentThreadId, status, updatedAt, title }) => ({
+                    threadId,
+                    parentThreadId,
+                    status,
+                    updatedAt,
+                    title,
+                  }),
+                ),
+              });
+              const bytes = Buffer.byteLength(JSON.stringify(raw));
+              expect(bytes).toBeLessThan(Buffer.byteLength(JSON.stringify(full)));
+              expect(bytes).toBeLessThan(10_000);
+              compactRoots.push(...roots(compact.threads));
+              expect(compact.nextCursor).toBe(page === 1 ? limit : null);
+              if (compact.nextCursor !== null) cursor = compact.nextCursor;
+            }
+            expect(compactRoots).toEqual(expectedRoots);
 
             const upgradedCall = yield* invoke("delegate_task", {
               task: cancellationPrompt,

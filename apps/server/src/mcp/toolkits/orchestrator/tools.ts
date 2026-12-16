@@ -21,6 +21,7 @@ import {
   OrchestratorMcpThreadInterruptInput,
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadListInput,
+  OrchestratorMcpThreadListItem,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadInput,
   OrchestratorMcpThreadReadResult,
@@ -33,6 +34,7 @@ import {
 } from "@t3tools/contracts";
 import { Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -190,11 +192,29 @@ export const CreateThreadsTool = Tool.make("create_threads", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+export const compactThreadFields = [
+  "threadId",
+  "parentThreadId",
+  "status",
+  "updatedAt",
+  "title",
+] as const;
+
+export const CompactThreadListResult = Schema.Struct({
+  threads: Schema.Array(
+    Schema.Struct(Struct.pick(OrchestratorMcpThreadListItem.fields, compactThreadFields)),
+  ),
+  ...Struct.pick(OrchestratorMcpThreadListResult.fields, ["total", "nextCursor"]),
+});
+
 const ThreadListTool = Tool.make("t3_thread_list", {
   description:
-    "List T3 threads in a project, newest first. Omit projectId for the calling thread's project. Filter by durable run status, title, or settled state (settled=true lists threads the user or auto-settlement moved out of the active list), or snoozed state, and paginate with the returned cursor. A snoozed thread wakes early when it asks for something, fails, or completes. pullRequests lists every pull request linked to each thread; linkedPullRequest is a legacy single link and can be null while pullRequests still has entries. To link a thread for the user, write `[title](t3-thread://v1/<threadId>)` with the threadId exactly as returned, not URL-encoded; T3 Code shows the thread's current title.",
-  parameters: OrchestratorMcpThreadListInput,
-  success: OrchestratorMcpThreadListResult,
+    "List T3 threads in a project, newest first. Omit projectId for the calling thread's project. Filter by durable run status, title, or settled state (settled=true lists threads the user or auto-settlement moved out of the active list), or snoozed state, and paginate with the returned cursor. Set compact=true for only threadId, parentThreadId, status, updatedAt, and title per thread. A snoozed thread wakes early when it asks for something, fails, or completes. pullRequests lists every pull request linked to each thread; linkedPullRequest is a legacy single link and can be null while pullRequests still has entries. To link a thread for the user, write `[title](t3-thread://v1/<threadId>)` with the threadId exactly as returned, not URL-encoded; T3 Code shows the thread's current title.",
+  parameters: Schema.Struct({
+    ...OrchestratorMcpThreadListInput.fields,
+    compact: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Union([OrchestratorMcpThreadListResult, CompactThreadListResult]),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies,
