@@ -51,6 +51,22 @@ describe("T3 orchestration provider instructions", () => {
     assert.equal(t3OrchestrationSystemPrompt(true), T3_CODE_ORCHESTRATION_INSTRUCTIONS);
   });
 
+  it("pipes JSON to a quoted literal PowerShell launcher for Windows ACP sessions", () => {
+    const injected = t3AcpPromptWithInstructions({
+      prompt: "Delegate this.",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        callLauncher: String.raw`C:\Pat's T3\$state\acp\acp-mcp-call.cmd`,
+      },
+    });
+    const literal = String.raw`& 'C:\Pat''s T3\$state\acp\acp-mcp-call.cmd'`;
+    assert.include(injected, `'{}' | ${literal} orchestrator_capabilities -`);
+    assert.include(injected, `'{"task":"...","mode":"async"}' | ${literal} delegate_task -`);
+    assert.notInclude(injected, "$env:T3_ACP_MCP_CALL");
+    assert.notInclude(injected, "ELECTRON_RUN_AS_NODE=");
+  });
+
   it("gives ACP sessions provider-neutral mode, browser, and orchestration guidance", () => {
     const injected = t3AcpPromptWithInstructions({
       prompt: "Inspect the repository.",
