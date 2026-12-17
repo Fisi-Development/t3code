@@ -5,7 +5,14 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 
-import { AcpMcpBridgeError, callAcpMcpTool, runAcpMcpStdioBridge } from "./AcpMcpStdioBridge.ts";
+import { vi } from "vite-plus/test";
+
+import {
+  runAcpMcpCliFastPath,
+  AcpMcpBridgeError,
+  callAcpMcpTool,
+  runAcpMcpStdioBridge,
+} from "./AcpMcpStdioBridge.ts";
 
 function makeHarness(responder: (request: Request) => Promise<Response> | Response) {
   const input = new NodeStream.PassThrough();
@@ -89,6 +96,57 @@ describe("AcpMcpStdioBridge", () => {
       });
     }),
   );
+
+  it("reads the arguments from stdin when given -", async () => {
+    const originalEnvironment = process.env;
+    using _environment = {
+      [Symbol.dispose]: () => {
+        process.env = originalEnvironment;
+      },
+    };
+    process.env = {
+      ...originalEnvironment,
+      T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:1/mcp",
+      T3_ACP_MCP_AUTHORIZATION: "Bearer bridge-test",
+    };
+    const calls: Array<unknown> = [];
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      const message = JSON.parse(String(init?.body)) as {
+        id?: string;
+        method: string;
+        params?: unknown;
+      };
+      if (message.method === "notifications/initialized") {
+        return new Response(null, { status: 202 });
+      }
+      if (message.method === "tools/call") calls.push(message.params);
+      return Response.json({
+        jsonrpc: "2.0",
+        id: message.id,
+        result:
+          message.method === "initialize"
+            ? { protocolVersion: "2025-06-18" }
+            : { content: [], structuredContent: { taskId: "child-1" }, isError: false },
+      });
+    });
+    using _output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    using _stdin = vi
+      .spyOn(process, "stdin", "get")
+      .mockReturnValue(
+        NodeStream.Readable.from(['{"task":"say \\"hi\\"",', '"mode":"async"}\r\n']) as never,
+      );
+
+    await runAcpMcpCliFastPath("acp-mcp-call", ["delegate_task", "-"]);
+
+    expect(_output).toHaveBeenCalledWith(
+      JSON.stringify({ content: [], structuredContent: { taskId: "child-1" }, isError: false }) +
+        "\n",
+    );
+    expect(calls).toEqual([
+      { name: "delegate_task", arguments: { task: 'say "hi"', mode: "async" } },
+    ]);
+  });
 
   it.effect("forwards requests and replays the session id and protocol version", () =>
     Effect.gen(function* () {
