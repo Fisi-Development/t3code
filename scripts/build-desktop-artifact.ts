@@ -1803,6 +1803,47 @@ const desktopBuildProbeSucceeds = Effect.fn("desktopBuildProbeSucceeds")(functio
   );
 });
 
+class ResourceMonitorRustError extends Schema.TaggedError<ResourceMonitorRustError>()(
+  "ResourceMonitorRustError",
+  { message: Schema.String },
+) {}
+
+export const preflightResourceMonitorRust = Effect.fn("preflightResourceMonitorRust")(function* () {
+  const reuse = yield* Config.Boolean("T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR").pipe(
+    Config.withDefault(false),
+  );
+  if (reuse) return;
+
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const cwd = yield* RepoRoot;
+  const manifest = yield* fs.readFileString(path.join(cwd, "native/resource-monitor/Cargo.toml"));
+  const required = /^rust-version\s*=\s*"(\d+\.\d+(?:\.\d+)?)"/m.exec(manifest)?.[1];
+  if (!required) {
+    return yield* new ResourceMonitorRustError({
+      message: "Expected rust-version in native/resource-monitor/Cargo.toml.",
+    });
+  }
+
+  const probe = yield* spawnAndCollectOutput(
+    ChildProcess.make("rustc", ["--version"], { cwd }),
+  ).pipe(Effect.orElseSucceed(() => null));
+  const output = probe?.exitCode === 0 ? probe.stdout.trim() : "";
+  const active = /^rustc (\d+\.\d+\.\d+)\b/.exec(output)?.[1];
+  if (active && active.localeCompare(required, "en", { numeric: true }) >= 0) return;
+
+  const list = yield* spawnAndCollectOutput(
+    ChildProcess.make("rustup", ["toolchain", "list"], { cwd }),
+  ).pipe(Effect.orElseSucceed(() => null));
+  return yield* new ResourceMonitorRustError({
+    message: [
+      `The resource monitor (sysinfo) requires Rust ${required} or newer. Found ${output || "no usable rustc"}.`,
+      "Run rustup update stable and set RUSTUP_TOOLCHAIN=stable, or select a compatible installed toolchain.",
+      `rustup toolchain list:\n${list?.exitCode === 0 ? list.stdout.trim() : "Unavailable. Install Rust from https://rustup.rs."}`,
+    ].join("\n"),
+  });
+});
+
 const rustTargetIsInstalled = Effect.fn("rustTargetIsInstalled")(function* (target: string) {
   const fs = yield* FileSystem.FileSystem;
   const result = yield* spawnAndCollectOutput(
@@ -3458,6 +3499,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       }),
     });
   }
+  yield* preflightResourceMonitorRust();
   const workspaceConfig = yield* readWorkspaceConfig();
   const workspaceCatalog = workspaceConfig.catalog ?? {};
   const workspaceOverrides = workspaceConfig.overrides ?? {};
