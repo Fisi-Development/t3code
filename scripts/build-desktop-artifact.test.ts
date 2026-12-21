@@ -44,6 +44,7 @@ import {
   packWindowsServerAsar,
   preflightLinuxDesktopBuild,
   preflightMacDesktopBuild,
+  preflightResourceMonitorRust,
   preflightWindowsDesktopBuild,
   renderMacPasskeyEntitlements,
   resolveMacWebAuthnEntitlements,
@@ -1007,6 +1008,48 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         );
       }),
     ),
+  );
+
+  function rustProbe(version: string, commands: string[]) {
+    return preflightResourceMonitorRust().pipe(
+      Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((command) => {
+          if (command._tag !== "StandardCommand") return Effect.succeed(mockProcess(1));
+          commands.push([command.command, ...command.args].join(" "));
+          return Effect.succeed(
+            mockProcess(
+              0,
+              command.command === "rustc"
+                ? `rustc ${version} (abc123 2026-01-01)\n`
+                : "1.95.0-x86_64-pc-windows-msvc\n",
+            ),
+          );
+        }),
+      ),
+      Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+      Effect.scoped,
+    );
+  }
+
+  it.effect("rejects old Rust and lists installed toolchains before building assets", () =>
+    Effect.gen(function* () {
+      const commands: string[] = [];
+      const error = yield* Effect.flip(rustProbe("1.93.1", commands));
+      assert.include(error.message, "1.95.0");
+      assert.include(error.message, "rustc 1.93.1");
+      assert.include(error.message, "rustup update");
+      assert.include(error.message, "1.95.0-x86_64-pc-windows-msvc");
+      assert.deepStrictEqual(commands, ["rustc --version", "rustup toolchain list"]);
+    }),
+  );
+
+  it.effect.each(["1.95.0", "1.100.1"])("accepts Rust %s without invoking rustup", (version) =>
+    Effect.gen(function* () {
+      const commands: string[] = [];
+      yield* rustProbe(version, commands);
+      assert.deepStrictEqual(commands, ["rustc --version"]);
+    }),
   );
 
   it.effect("reports every missing Linux desktop build prerequisite with an install command", () =>
