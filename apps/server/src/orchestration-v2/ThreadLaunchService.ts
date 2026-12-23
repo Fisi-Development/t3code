@@ -5,6 +5,7 @@ import * as TerminalManager from "../terminal/Manager.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
+  GitCommandError,
   type ChatAttachment,
   type MessageId,
   type ModelSelection,
@@ -119,6 +120,8 @@ export interface ThreadLaunchResult {
   readonly resumed: boolean;
 }
 
+const isGitCommandError = Schema.is(GitCommandError);
+
 export class ThreadLaunchError extends Schema.TaggedError<ThreadLaunchError>()(
   "ThreadLaunchError",
   {
@@ -141,7 +144,15 @@ export class ThreadLaunchError extends Schema.TaggedError<ThreadLaunchError>()(
   },
 ) {
   override get message(): string {
-    return `Thread launch ${this.commandId} failed during ${this.operation}.`;
+    const summary = `Thread launch ${this.commandId} failed during ${this.operation}`;
+    if (
+      this.operation === "provision-worktree" &&
+      isGitCommandError(this.cause) &&
+      this.cause.operation === "GitVcsDriver.createWorktree"
+    ) {
+      return `${summary}: ${this.cause.detail}`;
+    }
+    return `${summary}.`;
   }
 }
 
