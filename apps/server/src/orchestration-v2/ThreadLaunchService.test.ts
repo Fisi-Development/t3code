@@ -2287,11 +2287,34 @@ it.effect("removes a worktree that failed before the thread recorded it", () => 
   }).pipe(Effect.provide(harness.layer));
 });
 
+function worktreeFailure() {
+  return new GitCommandError({
+    operation: "GitVcsDriver.createWorktree",
+    cwd: "/repo",
+    command: "git",
+    exitCode: 128,
+    detail: "git worktree add failed (exit 128): Authentication failed",
+    reason: "authentication_failed",
+  });
+}
+
+it("reports sanitized worktree stderr and exit status on the outer launch error", () => {
+  const cause = worktreeFailure();
+  const error = new ThreadLaunch.ThreadLaunchError({
+    commandId: CommandId.make("command:launch:worktree-error"),
+    projectId,
+    operation: "provision-worktree",
+    cause,
+  });
+  assert.include(error.message, "provision-worktree");
+  assert.include(error.message, cause.detail);
+});
+
 it.effect.each(["worktree", "setup"] as const)(
   "%s failure keeps the thread and message visible and emits failure items",
   (failurePoint) =>
     Effect.gen(function* () {
-      const failure = new Error(`${failurePoint} failed`);
+      const failure = failurePoint === "worktree" ? worktreeFailure() : new Error("setup failed");
       const harness = makeHarness(
         failurePoint === "worktree"
           ? { createWorktree: () => Effect.fail(failure as never) }
@@ -2319,9 +2342,9 @@ it.effect.each(["worktree", "setup"] as const)(
           projection.turnItems.find((item) => item.type === "command_execution")?.status,
           "failed",
         );
-        assert.match(
+        assert.include(
           projection.turnItems.find((item) => item.type === "error")?.failure.message ?? "",
-          new RegExp(`${failurePoint} failed`, "u"),
+          failure.message,
         );
       }).pipe(Effect.provide(harness.layer));
     }),

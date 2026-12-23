@@ -1340,7 +1340,26 @@ export const makeVcsDriver = Effect.gen(function* () {
 
 export const make = Effect.gen(function* () {
   const git = yield* makeGitVcsDriverCore();
-  return GitVcsDriver.of(git);
+  return GitVcsDriver.of({
+    ...git,
+    createWorktree: (input, options) =>
+      git.createWorktree(input, options).pipe(
+        Effect.mapError((error) => {
+          if (error.operation !== "GitVcsDriver.createWorktree" || error.exitCode === undefined) {
+            return error;
+          }
+          const diagnostic = error.reason
+            ? `: ${error.reason.charAt(0).toUpperCase()}${error.reason.slice(1).replaceAll("_", " ")}`
+            : error.stderrLength
+              ? ": unrecognized Git diagnostic"
+              : "";
+          return new GitCommandError({
+            ...error,
+            detail: `${error.detail} (exit ${error.exitCode})${diagnostic}`,
+          });
+        }),
+      ),
+  });
 });
 
 export const layerVcs = Layer.effect(VcsDriver.VcsDriver, makeVcsDriver);

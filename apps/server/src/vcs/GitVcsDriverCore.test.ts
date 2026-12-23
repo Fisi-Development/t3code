@@ -1074,6 +1074,37 @@ it.effect.each([
   }).pipe(Effect.provide(layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer)))),
 );
 
+it.effect("reports sanitized worktree stderr and exit status on the driver error", () =>
+  Effect.gen(function* () {
+    const secret = "secret-worktree-token";
+    const stderr = `fatal: Authentication failed for 'https://user:${secret}@example.org/repo?token=${secret}'\n${"x".repeat(4096)}`;
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.succeed(
+        ChildProcess.isStandardCommand(command) && command.args.includes("worktree")
+          ? ChildProcessSpawner.makeHandle({
+              ...makeNonRepositoryHandle(),
+              stderr: Stream.encodeText(Stream.make(stderr)),
+            })
+          : makeSuccessfulHandle(""),
+      ),
+    );
+    const driver = yield* GitVcsDriver.make.pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    const cwd = yield* makeTmpDir();
+    const error = yield* driver
+      .createWorktree({ cwd, refName: "main", path: "test-worktree" })
+      .pipe(Effect.flip);
+    assert.equal(error.exitCode, 128);
+    assert.equal(error.stderrLength, stderr.length);
+    assert.include(error.message, "exit 128");
+    assert.include(error.message, "Authentication failed");
+    assert.isBelow(error.detail.length, 512);
+    assert.notInclude(error.message, secret);
+    assert.notInclude(yield* encodeGitCommandError(error), secret);
+  }).pipe(Effect.provide(layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer)))),
+);
+
 it.effect("retries a fetch that lost a ref update to another Git process", () =>
   Effect.gen(function* () {
     const attempts = yield* Ref.make(0);
@@ -1264,8 +1295,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           })
           .pipe(Effect.flip);
 
-        assert.equal(error.detail, "git worktree add failed");
-        assert.include(error.message, "git worktree add failed (branch_checked_out_in_worktree)");
+        assert.equal(
+          error.detail,
+          "git worktree add failed (exit 128): Branch checked out in worktree",
+        );
+        assert.include(error.message, `${error.detail} (branch_checked_out_in_worktree)`);
       }),
     );
 
